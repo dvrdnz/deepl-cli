@@ -1,0 +1,10 @@
+Package: deepl-cli
+Version: @VERSION@
+Architecture: all
+Depends: nodejs-lts (>= @NODE_MIN_VERSION@)
+Maintainer: DVRDNZ
+Section: devel
+Priority: optional
+Description: DeepL CLI for translation and writing enhancement
+ A command-line interface for DeepL translation and writing enhancement.
+ Supports translation, glossaries, translation memory and localization workflows.
