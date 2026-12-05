@@ -158,7 +158,10 @@ printf '\n==== Paket überprüfen ====\n'
   fail "Unerwartete Paketarchitektur."
 
 bash "$ROOT/tools/check-termux-deb-prefix.sh" "$PACKAGE"
-sha256sum "$PACKAGE" > "$PACKAGE.sha256"
+(
+  cd "$OUT"
+  sha256sum "$(basename "$PACKAGE")" > "$(basename "$PACKAGE").sha256"
+)
 
 printf '\nPAKET ERSTELLT:\n%s\n' "$PACKAGE"
 printf 'SHA256:\n'
