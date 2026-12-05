@@ -125,7 +125,10 @@ jobs:
           test -n "$DEB"
 
           dpkg-deb --info "$DEB"
-          sha256sum --check "$DEB.sha256"
+          (
+            cd "$OUT_DIR"
+            sha256sum --check "$(basename "$DEB").sha256"
+          )
 
           mkdir -p "$EXTRACT_DIR"
           dpkg-deb --extract "$DEB" "$EXTRACT_DIR"
