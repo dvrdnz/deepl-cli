@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, termux-packaging]
   pull_request:
     branches: [main]
 
@@ -88,3 +88,69 @@ jobs:
             }
             console.log('package entry exports:', keys.join(', '));
           "
+
+  termux-deb:
+    name: Termux Debian package
+    runs-on: ubuntu-latest
+    needs: [test, package]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Check packaging tools
+        run: |
+          command -v dpkg-deb
+          command -v sha256sum
+
+      - name: Build Termux Debian package
+        env:
+          PREFIX: /data/data/com.termux/files/usr
+          TMPDIR: ${{ runner.temp }}
+          OUT_DIR: ${{ runner.temp }}/deepl-cli-out
+        run: bash packaging/build-deb.sh
+
+      - name: Verify package and extracted CLI
+        env:
+          OUT_DIR: ${{ runner.temp }}/deepl-cli-out
+          EXTRACT_DIR: ${{ runner.temp }}/deepl-cli-extract
+        run: |
+          set -Eeuo pipefail
+
+          DEB="$(find "$OUT_DIR" -maxdepth 1 -type f -name 'deepl-cli_*_all.deb' -print -quit)"
+          test -n "$DEB"
+
+          dpkg-deb --info "$DEB"
+
+          expected_version="$(node -p "require('./package.json').version" | tr '-' '~')-1"
+          test "$(dpkg-deb -f "$DEB" Version)" = "$expected_version"
+          (
+            cd "$OUT_DIR"
+            sha256sum --check "$(basename "$DEB").sha256"
+          )
+
+          mkdir -p "$EXTRACT_DIR"
+          dpkg-deb --extract "$DEB" "$EXTRACT_DIR"
+
+          CLI="$EXTRACT_DIR/data/data/com.termux/files/usr/bin/deepl"
+          test -x "$CLI"
+
+          actual="$("$CLI" --version)"
+          expected="$(node -p "require('./package.json').version")"
+
+          test "$actual" = "$expected"
+          printf 'Extracted Debian CLI works: %s\n' "$actual"
+
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: deepl-cli-termux-deb
+          path: |
+            ${{ runner.temp }}/deepl-cli-out/*.deb
+            ${{ runner.temp }}/deepl-cli-out/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 14

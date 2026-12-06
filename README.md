@@ -1,3 +1,5 @@
+> **Unofficial Termux fork.** The `termux-packaging` branch adds Termux Debian packaging to [DeepL/deepl-cli](https://github.com/DeepL/deepl-cli) and is not affiliated with or endorsed by DeepL SE. See [packaging/termux/README.md](packaging/termux/README.md).
+
 # DeepL CLI
 
 > A next-generation command-line interface for DeepL translation and writing enhancement

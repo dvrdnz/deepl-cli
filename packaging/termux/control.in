@@ -1,0 +1,15 @@
+Package: deepl-cli
+Version: @VERSION@
+Architecture: all
+Depends: nodejs-lts (>= @NODE_MIN_VERSION@)
+Maintainer: DVRDNZ <262106909+dvrdnz@users.noreply.github.com>
+Homepage: https://github.com/DeepL/deepl-cli
+Section: devel
+Priority: optional
+Description: Unofficial Termux build of the DeepL CLI
+ Unofficial community packaging of DeepL/deepl-cli for Termux. Not affiliated
+ with or endorsed by DeepL SE.
+ .
+ DeepL CLI is a command-line interface for DeepL translation and writing
+ enhancement. It supports translation, glossaries, translation memory and
+ localization workflows.
