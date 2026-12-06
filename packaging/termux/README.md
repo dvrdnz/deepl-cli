@@ -7,12 +7,18 @@ fork only adds the packaging and CI files in `packaging/`, `tools/` and `.github
 
 ## Install
 
-Download the `.deb` and its `.sha256` file from the Releases page, then in Termux:
+In Termux. Check the [Releases page](https://github.com/dvrdnz/deepl-cli/releases)
+for a newer version and adjust the tag and file names accordingly:
 
 ```bash
-sha256sum -c deepl-cli_<version>_all.deb.sha256
-apt install ./deepl-cli_<version>_all.deb
+base=https://github.com/dvrdnz/deepl-cli/releases/download/v2.0.0-termux2
+curl -fLO "$base/deepl-cli_2.0.0-2_all.deb"
+curl -fLO "$base/deepl-cli_2.0.0-2_all.deb.sha256"
+sha256sum -c deepl-cli_2.0.0-2_all.deb.sha256
+apt install ./deepl-cli_2.0.0-2_all.deb
 ```
+
+To update, download the newer release the same way and run `apt install ./<file>.deb` again.
 
 The package depends on `nodejs-lts` at the minimum Node.js version from
 `engines.node` in `package.json`.
