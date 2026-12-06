@@ -14,7 +14,7 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Required command missing: $1";
 [[ "$TERMUX_PREFIX" == "/data/data/com.termux/files/usr" ]] ||
   fail "This script must run in Termux."
 
-for cmd in node npm tar dpkg-deb sha256sum find grep sed cp ln chmod mktemp; do
+for cmd in node npm tar dpkg-deb sha256sum find grep sed cp ln chmod mktemp touch; do
   need "$cmd"
 done
 
@@ -123,7 +123,7 @@ fi
 printf '\n==== Install production dependencies ====\n'
 (
   cd "$INSTALLROOT"
-  npm ci --omit=dev --no-audit --no-fund
+  npm ci --omit=dev --no-audit --no-fund --os=android --cpu=arm64
 )
 
 rm -f "$INSTALLROOT/.npmrc"
@@ -151,10 +151,20 @@ find "$PKGROOT" -type d -exec chmod 0755 {} +
 find "$PKGROOT" -type f -perm /111 -exec chmod 0755 {} +
 find "$PKGROOT" -type f ! -perm /111 -exec chmod 0644 {} +
 
+# Normalize every payload timestamp and the outer .deb archive timestamp, so
+# rebuilding the same source revision yields a byte-identical package.
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  SOURCE_DATE_EPOCH="$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || printf '0')"
+fi
+[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] ||
+  fail "SOURCE_DATE_EPOCH must be a non-negative integer."
+export SOURCE_DATE_EPOCH
+find "$PKGROOT" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+
 PACKAGE="$OUT/deepl-cli_${DEB_VERSION}_all.deb"
 
 printf '\n==== Build Debian package ====\n'
-dpkg-deb --build --root-owner-group "$PKGROOT" "$PACKAGE"
+dpkg-deb --build --root-owner-group --uniform-compression -Zxz -z6 "$PKGROOT" "$PACKAGE"
 
 printf '\n==== Verify Debian package ====\n'
 [[ "$(dpkg-deb -f "$PACKAGE" Package)" == "deepl-cli" ]] ||

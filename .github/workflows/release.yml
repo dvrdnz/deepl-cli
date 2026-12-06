@@ -14,21 +14,28 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
 jobs:
-  release:
-    name: Build and publish Termux release assets
+  build:
+    name: Build and verify Debian assets
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/termux-packaging'
     runs-on: ubuntu-latest
 
-    env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
-
-    permissions:
-      contents: write
-
     steps:
+      # Always build the tagged source, also for manual backfills.
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -54,8 +61,16 @@ jobs:
             exit 1
           fi
 
+          # Commit time of the tagged source: keeps rebuilds byte-identical.
+          epoch="$(git log -1 --format=%ct HEAD)"
+          [[ "$epoch" =~ ^[0-9]+$ ]] || {
+            echo "::error::Could not determine SOURCE_DATE_EPOCH for $RELEASE_TAG."
+            exit 1
+          }
+
           echo "upstream_version=$upstream_version" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "source_date_epoch=$epoch" >> "$GITHUB_OUTPUT"
 
       - name: Write release notes
         env:
@@ -82,6 +97,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
           OUT_DIR: ${{ runner.temp }}/deepl-cli-out
           TERMUX_REVISION: ${{ steps.tag.outputs.revision }}
+          SOURCE_DATE_EPOCH: ${{ steps.tag.outputs.source_date_epoch }}
         run: |
           set -Eeuo pipefail
 
@@ -90,64 +106,137 @@ jobs:
 
           bash packaging/build-deb.sh
 
-      - name: Validate Debian release assets
-        id: deb
+      - name: Validate and stage release assets
         env:
           OUT_DIR: ${{ runner.temp }}/deepl-cli-out
+          ASSET_DIR: ${{ runner.temp }}/release-assets
           REVISION: ${{ steps.tag.outputs.revision }}
         run: |
           set -Eeuo pipefail
+          shopt -s nullglob
 
-          deb="$(find "$OUT_DIR" -maxdepth 1 -type f -name 'deepl-cli_*_all.deb' -print -quit)"
-          test -n "$deb"
-          checksum="$deb.sha256"
+          debs=("$OUT_DIR"/deepl-cli_*_all.deb)
+          [[ ${#debs[@]} -eq 1 ]] || {
+            echo "::error::Expected exactly one .deb in $OUT_DIR, found ${#debs[@]}."
+            exit 1
+          }
+
+          deb="${debs[0]}"
+          deb_name="$(basename "$deb")"
+          checksum_name="$deb_name.sha256"
 
           test -s "$deb"
-          test -s "$checksum"
+          test -s "$OUT_DIR/$checksum_name"
 
           (
             cd "$OUT_DIR"
-            sha256sum --check "$(basename "$checksum")"
+            sha256sum --check "$checksum_name"
           )
 
           version="$(dpkg-deb -f "$deb" Version)"
 
-          test "$(dpkg-deb -f "$deb" Package)" = "deepl-cli"
-          test "$(dpkg-deb -f "$deb" Architecture)" = "all"
+          test "$(dpkg-deb -f "$deb" Package)" = deepl-cli
+          test "$(dpkg-deb -f "$deb" Architecture)" = all
           case "$version" in
             *-"$REVISION") ;;
             *) echo "::error::Debian version $version does not end in -$REVISION"; exit 1 ;;
           esac
 
-          echo "deb=$deb" >> "$GITHUB_OUTPUT"
-          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          mkdir -p "$ASSET_DIR"
+          cp "$deb" "$OUT_DIR/$checksum_name" release-notes.md "$ASSET_DIR/"
+          printf 'Validated %s (%s)\n' "$deb_name" "$version"
 
-          echo "Validated release package: $deb ($version)"
+      - name: Upload release assets for publisher
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Create or update GitHub Release
+  publish:
+    name: Publish GitHub release assets
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@v7
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Verify and publish assets without overwriting
         env:
           GH_TOKEN: ${{ github.token }}
-          DEB: ${{ steps.deb.outputs.deb }}
-          CHECKSUM: ${{ steps.deb.outputs.checksum }}
+          GH_REPO: ${{ github.repository }}
+          ASSET_DIR: ${{ runner.temp }}/release-assets
         run: |
           set -Eeuo pipefail
+          shopt -s nullglob
+
+          debs=("$ASSET_DIR"/deepl-cli_*_all.deb)
+          [[ ${#debs[@]} -eq 1 ]] || {
+            echo "::error::Expected exactly one .deb in the staged assets, found ${#debs[@]}."
+            exit 1
+          }
+
+          deb="${debs[0]}"
+          deb_name="$(basename "$deb")"
+          checksum_name="$deb_name.sha256"
+          checksum="$ASSET_DIR/$checksum_name"
+          notes="$ASSET_DIR/release-notes.md"
+
+          test -s "$deb"
+          test -s "$checksum"
+          test -s "$notes"
+
+          (
+            cd "$ASSET_DIR"
+            sha256sum --check "$checksum_name"
+          )
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            # No --clobber: an existing asset must never be replaced silently.
-            # For a packaging fix, publish a new revision tag instead.
-            echo "Release exists; adding package assets (existing assets are not overwritten)."
-            gh release upload "$RELEASE_TAG" "$DEB" "$CHECKSUM"
+            # Existing assets must match byte for byte; they are never replaced.
+            # Re-running the workflow for the same tag is therefore safe. For a
+            # packaging fix, publish a new revision tag instead.
+            existing_assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+            to_upload=()
+            verify_dir="$(mktemp -d)"
+            trap 'rm -rf "$verify_dir"' EXIT
+
+            for asset_name in "$deb_name" "$checksum_name"; do
+              local_file="$ASSET_DIR/$asset_name"
+              if grep -Fxq "$asset_name" <<< "$existing_assets"; then
+                gh release download "$RELEASE_TAG" --pattern "$asset_name" --dir "$verify_dir"
+                cmp -s "$local_file" "$verify_dir/$asset_name" || {
+                  echo "::error::Existing release asset $asset_name differs; refusing to overwrite it. Publish a new revision tag instead."
+                  exit 1
+                }
+                echo "Existing asset matches: $asset_name"
+              else
+                to_upload+=("$local_file")
+              fi
+            done
+
+            if ((${#to_upload[@]})); then
+              gh release upload "$RELEASE_TAG" "${to_upload[@]}"
+            else
+              echo "All release assets already exist and match exactly."
+            fi
           else
             gh release create "$RELEASE_TAG" \
-              "$DEB" "$CHECKSUM" \
+              "$deb" "$checksum" \
               --verify-tag \
               --title "$RELEASE_TAG" \
-              --notes-file release-notes.md
+              --notes-file "$notes"
           fi
 
           assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
           echo "=== Published release assets ==="
           echo "$assets"
 
-          grep -Fx "$(basename "$DEB")" <<< "$assets"
-          grep -Fx "$(basename "$CHECKSUM")" <<< "$assets"
+          grep -Fx "$deb_name" <<< "$assets"
+          grep -Fx "$checksum_name" <<< "$assets"
