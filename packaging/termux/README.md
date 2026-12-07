@@ -52,6 +52,7 @@ git push origin v2.0.0-termux1
 Follow upstream (`main` mirrors `DeepL/deepl-cli`, packaging lives on `termux-packaging`):
 
 ```bash
+git remote add upstream https://github.com/DeepL/deepl-cli.git   # once, in a fresh clone
 git fetch upstream
 git checkout main && git merge --ff-only upstream/main && git push origin main
 git checkout termux-packaging && git rebase main && git push --force-with-lease origin termux-packaging
